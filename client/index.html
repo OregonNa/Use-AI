@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OVERWATCH: TACTICAL INTERFACE</title>
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Orbitron:wght@400;700&display=swap"
+        rel="stylesheet">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+
+    <!-- Socket.io -->
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a;
+            /* Slate 900 */
+        }
+
+        h1,
+        h2,
+        h3,
+        .tactical-font {
+            font-family: 'Orbitron', sans-serif;
+        }
+
+        #map {
+            height: 100vh;
+            width: 100%;
+            z-index: 10;
+        }
+
+        .sidebar {
+            background: rgba(15, 23, 42, 0.9);
+            backdrop-filter: blur(8px);
+            border-right: 1px solid #1e293b;
+            box-shadow: 4px 0 24px rgba(0, 0, 0, 0.5);
+        }
+
+        .incident-item {
+            border-left: 4px solid #334155;
+            transition: all 0.3s ease;
+        }
+
+        .incident-item:hover {
+            background: rgba(30, 41, 59, 0.5);
+        }
+
+        .priority-HIGH {
+            border-left-color: #ef4444;
+            /* Red 500 */
+            background: rgba(239, 68, 68, 0.1);
+        }
+
+        .priority-LOW {
+            border-left-color: #3b82f6;
+            /* Blue 500 */
+            background: rgba(59, 130, 246, 0.1);
+        }
+
+        /* Pulse Animation for Markers */
+        .leaflet-div-icon {
+            background: transparent;
+            border: none;
+        }
+
+        .marker-pin {
+            width: 30px;
+            height: 30px;
+            border-radius: 50% 50% 50% 0;
+            background: #3b82f6;
+            position: absolute;
+            transform: rotate(-45deg);
+            left: 50%;
+            top: 50%;
+            margin: -15px 0 0 -15px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .marker-pin.high-priority {
+            background: #ef4444;
+            animation: pulse-red 2s infinite;
+        }
+
+        .marker-pin::after {
+            content: '';
+            width: 14px;
+            height: 14px;
+            margin: 8px 0 0 8px;
+            background: #fff;
+            position: absolute;
+            border-radius: 50%;
+        }
+
+        @keyframes pulse-red {
+            0% {
+                transform: rotate(-45deg) scale(1);
+                box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
+            }
+
+            70% {
+                transform: rotate(-45deg) scale(1.2);
+                box-shadow: 0 0 0 10px rgba(239, 68, 68, 0);
+            }
+
+            100% {
+                transform: rotate(-45deg) scale(1);
+                box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+            }
+        }
+
+        /* Mission 8: Neon & Contrast */
+        .neon-polyline {
+            filter: drop-shadow(0 0 5px #39ff14) drop-shadow(0 0 10px #39ff14);
+            stroke-dasharray: 10;
+            animation: dash 20s linear infinite;
+        }
+
+        @keyframes dash {
+            to {
+                stroke-dashoffset: -1000;
+            }
+        }
+
+        .high-contrast {
+            filter: contrast(1.5) brightness(1.2) saturate(1.2);
+        }
+
+        .emergency-active {
+            animation: emergency-glitch 0.2s infinite;
+        }
+
+        @keyframes emergency-glitch {
+            0% {
+                transform: translate(0);
+            }
+
+            50% {
+                transform: translate(1px, -1px);
+            }
+
+            100% {
+                transform: translate(-1px, 1px);
+            }
+        }
+    </style>
+</head>
+
+<body class="text-slate-200 overflow-hidden flex">
+
+    <!-- Sidebar -->
+    <div class="sidebar w-96 h-screen flex flex-col fixed left-0 top-0 z-20">
+        <div class="p-6 border-b border-slate-800">
+            <h1 class="text-2xl text-cyan-400 font-bold tracking-widest uppercase">Overwatch</h1>
+            <p class="text-xs text-slate-500 mt-1 uppercase tracking-wider">Tactical Defense System</p>
+            <div class="mt-4 flex items-center space-x-2">
+                <span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
+                <span class="text-xs text-green-500 font-mono">SYSTEM ONLINE</span>
+            </div>
+        </div>
+
+        <div id="incident-list" class="flex-1 overflow-y-auto p-4 space-y-3">
+            <!-- Incidents will be injected here -->
+        </div>
+    </div>
+
+    <!-- Map -->
+    <div class="flex-1 ml-96 relative">
+        <div id="map" class="transition-all duration-500"></div>
+
+        <!-- Emergency Banner -->
+        <div id="emergency-banner"
+            class="hidden absolute top-0 left-0 w-full bg-red-600 text-white tactical-font py-2 z-30 text-center font-bold tracking-[0.5em] animate-pulse">
+            WARNING: TRAFFIC CONTROL ACTIVE - EMERGENCY OVERRIDE ENABLED
+        </div>
+
+        <!-- Override Button -->
+        <button id="override-btn"
+            class="absolute bottom-10 right-10 z-30 bg-red-600 hover:bg-red-700 text-white font-bold py-6 px-10 rounded-full tactical-font shadow-[0_0_20px_rgba(239,68,68,0.5)] transition-all active:scale-95 border-4 border-red-400 group">
+            <span class="group-hover:scale-110 block transition-transform">EMERGENCY OVERRIDE</span>
+        </button>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <script>
+        // Global state for Mission 8
+        let latestIncident = null;
+        let rescuePath = null;
+        const SIAM_COORDS = [13.7460, 100.5340];
+
+        // 1. Initialize Map (Bangkok)
+        const map = L.map('map').setView([13.7563, 100.5018], 13);
+
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+            subdomains: 'abcd',
+            maxZoom: 20
+        }).addTo(map);
+
+        // 2. Socket Connection
+        const socket = io('http://localhost:3001');
+
+        socket.on('connect', () => {
+            console.log('Connected to Overwatch Network');
+            addSystemLog('Connected to Overwatch Network');
+        });
+
+        socket.on('custom_message', (data) => {
+            console.log("Custom Message:", data);
+        });
+
+        // 3. Handle New Incident
+        socket.on('new_incident', (incident) => {
+            console.log('New Incident:', incident);
+            latestIncident = incident; // Mission 8: Store latest
+            addIncidentToSidebar(incident);
+            addMarkerToMap(incident);
+        });
+
+        // Helper: Add to Sidebar
+        const incidentList = document.getElementById('incident-list');
+        function addIncidentToSidebar(incident) {
+            const div = document.createElement('div');
+            div.className = `incident-item p-4 rounded bg-slate-800/50 priority-${incident.priority}`;
+            div.innerHTML = `
+                <div class="flex justify-between items-start mb-1">
+                    <span class="text-xs font-mono px-2 py-0.5 rounded ${incident.priority === 'HIGH' ? 'bg-red-900 text-red-200' : 'bg-blue-900 text-blue-200'}">
+                        ${incident.priority}
+                    </span>
+                    <span class="text-xs text-slate-500 timeline-time">${new Date(incident.createdAt).toLocaleTimeString()}</span>
+                </div>
+                <h3 class="font-bold text-slate-100">${incident.type}</h3>
+                <p class="text-sm text-slate-400 mt-1">${incident.text}</p>
+            `;
+            incidentList.prepend(div);
+        }
+
+        // Helper: Add Marker
+        function addMarkerToMap(incident) {
+            // Use incident's real coordinates if available, otherwise random
+            const lat = incident.lat ? parseFloat(incident.lat) : 13.7563 + (Math.random() - 0.5) * 0.1;
+            const lng = incident.lng ? parseFloat(incident.lng) : 100.5018 + (Math.random() - 0.5) * 0.1;
+
+            // Update incident with used coords for Mission 8 link
+            incident.lat = lat;
+            incident.lng = lng;
+
+            const iconHtml = `<div class="marker-pin ${incident.priority === 'HIGH' ? 'high-priority' : ''}"></div>`;
+            const customIcon = L.divIcon({
+                className: 'custom-div-icon',
+                html: iconHtml,
+                iconSize: [30, 42],
+                iconAnchor: [15, 42]
+            });
+
+            L.marker([lat, lng], { icon: customIcon })
+                .addTo(map)
+                .bindPopup(`
+                    <strong class="${incident.priority === 'HIGH' ? 'text-red-600' : 'text-blue-600'}">${incident.type}</strong><br>
+                    ${incident.text}
+                `)
+                .openPopup();
+
+            // Pan to new incident
+            map.flyTo([lat, lng], 14);
+        }
+
+        // --- Mission 8 Logic ---
+        const overrideBtn = document.getElementById('override-btn');
+        const emergencyBanner = document.getElementById('emergency-banner');
+
+        overrideBtn.addEventListener('click', () => {
+            if (!latestIncident) {
+                alert("NO ACTIVE INCIDENTS DETECTED");
+                return;
+            }
+
+            const isActive = emergencyBanner.classList.toggle('hidden');
+            document.body.classList.toggle('high-contrast');
+
+            if (!isActive) {
+                // Button was pressed to ACTIVATE
+                overrideBtn.innerHTML = "SYSTEM OVERRIDE ACTIVE";
+                overrideBtn.classList.replace('bg-red-600', 'bg-green-600');
+                overrideBtn.classList.replace('border-red-400', 'border-green-400');
+
+                // Draw Neon Path
+                if (rescuePath) map.removeLayer(rescuePath);
+
+                rescuePath = L.polyline([SIAM_COORDS, [latestIncident.lat, latestIncident.lng]], {
+                    color: '#39ff14',
+                    weight: 6,
+                    className: 'neon-polyline'
+                }).addTo(map);
+
+                map.fitBounds(rescuePath.getBounds(), { padding: [50, 50] });
+
+            } else {
+                // Button was pressed to DEACTIVATE
+                overrideBtn.innerHTML = "EMERGENCY OVERRIDE";
+                overrideBtn.classList.replace('bg-green-600', 'bg-red-600');
+                overrideBtn.classList.replace('border-green-400', 'border-red-400');
+                if (rescuePath) {
+                    map.removeLayer(rescuePath);
+                    rescuePath = null;
+                }
+            }
+        });
+
+        function addSystemLog(msg) {
+            // Optional: visual log
+        }
+    </script>
+</body>
+
+</html>
